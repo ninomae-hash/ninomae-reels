@@ -45,7 +45,9 @@ W, H = 1080, 1920
 FPS = 30
 BPM = 120
 BEAT = 60 / BPM                     # 0.5秒
-HOOK_SEC = 2.5                      # つかみ
+HOOK_SEC = 2.5                      # つかみ（最初の CLOSE_SEC 秒は大写し・文字なし）
+CLOSE_SEC = 1.0                     # 最初の大写し（花の一部を寄せて「何だろう？」で止める）
+HOOK_TEXT_SEC = HOOK_SEC - CLOSE_SEC
 MID_SEC = 2.0                       # 途中のカット（4つ）
 END_SEC = 3.5                       # 最後（商品名・価格・問いかけ）
 N_MID = 4
@@ -350,6 +352,34 @@ def frame_fit_band(img, out_path, band_top, band_bottom):
     bg.convert("RGB").save(out_path, quality=95)
 
 
+def make_choice_band(out_path, img_a, img_b, band_top, band_bottom):
+    """最後のカット用（選ばせる形）：左右に2枚の写真を並べ、A・Bのラベルを付ける。
+    吹き出しとカードのあいだに収める。背景の拡大（LOOP_ZOOM）ぶんも考慮する"""
+    z = 1 + LOOP_ZOOM
+    cy = H / 2
+    top = cy + (band_top - cy) / z
+    bottom = cy + (band_bottom - cy) / z
+    bg = pastel_blur_bg(img_a).convert("RGBA")
+    d = ImageDraw.Draw(bg)
+    margin, gap = 70, 40
+    cell_w = (W - 2 * margin - gap) // 2
+    cell_h = int(bottom - top)
+    lf = jp_font(64, "black")
+    for i, (img, label) in enumerate(((img_a, "A"), (img_b, "B"))):
+        x0 = margin + i * (cell_w + gap)
+        scale = min(cell_w / img.width, cell_h / img.height)
+        pw, ph = round(img.width * scale), round(img.height * scale)
+        photo = img.resize((pw, ph), Image.LANCZOS)
+        px, py = x0 + (cell_w - pw) // 2, round((top + bottom) / 2 - ph / 2)
+        mask = Image.new("L", (pw, ph), 0)
+        ImageDraw.Draw(mask).rounded_rectangle((0, 0, pw - 1, ph - 1), radius=36, fill=255)
+        bg.paste(photo, (px, py), mask)
+        cx, cy2 = px + 56, py + 56
+        d.ellipse((cx - 48, cy2 - 48, cx + 48, cy2 + 48), fill=(*DEEP_PINK, 255), outline=(255, 255, 255, 255), width=5)
+        d.text((cx, cy2), label, font=lf, fill=(255, 255, 255, 255), anchor="mm")
+    bg.convert("RGB").save(out_path, quality=95)
+
+
 def frame_cover(img, out_path, fx, fy, extra):
     """全画面の寄りカット"""
     cover(img, W, H, fx, fy, extra).save(out_path, quality=95)
@@ -604,11 +634,16 @@ def render(payload, workdir):
 
     log("素材を作成中…")
     segs = []   # (背景, 文字, 長さ, ズームの式, 文字の出し方)
+    # 最初の1秒：商品写真の一部を大きく寄せて映す（文字なし・ゆっくり寄る）
+    fc, tb = os.path.join(workdir, "f_hook_close.jpg"), os.path.join(workdir, "t_blank.png")
+    frame_cover(imgs[0], fc, 0.5, 0.45, 2.2)
+    Image.new("RGBA", (W, H), (0, 0, 0, 0)).save(tb)
+    segs.append((fc, tb, CLOSE_SEC, f"1.0+0.03*t/{CLOSE_SEC}", "now"))
+    # つかみ：寄った状態から、グッと引いて全体を見せ、文字を出して止まる
     f0, t0 = os.path.join(workdir, "f_hook.jpg"), os.path.join(workdir, "t_hook.png")
     frame_fit(imgs[0], f0)
     make_hook_layer(t0, hook)
-    # 最初：寄った状態（＝最後のカットの終わりと同じ倍率）から、グッと引いて止まる
-    segs.append((f0, t0, HOOK_SEC, f"1.0+{LOOP_ZOOM}*pow(max(0,1-t/0.35),2)+0.02*t/{HOOK_SEC}", "now"))
+    segs.append((f0, t0, HOOK_TEXT_SEC, f"1.0+{LOOP_ZOOM}*pow(max(0,1-t/0.35),2)+0.02*t/{HOOK_TEXT_SEC}", "now"))
     for k, (img, fx, fy, ex) in enumerate(mid_frames):
         fp, tp = os.path.join(workdir, f"f_mid{k}.jpg"), os.path.join(workdir, f"t_mid{k}.png")
         frame_cover(img, fp, fx, fy, ex)
@@ -616,7 +651,10 @@ def render(payload, workdir):
         segs.append((fp, tp, MID_SEC, f"1.0+0.07*pow(max(0,1-t/0.22),2)+0.05*t/{MID_SEC}", "pop"))
     fe, te = os.path.join(workdir, "f_end.jpg"), os.path.join(workdir, "t_end.png")
     bubble_bottom, card_top = make_end_layer(te, question, title, price, brand)
-    frame_fit_band(imgs[0], fe, bubble_bottom + END_GAP, card_top - END_GAP)
+    if len(imgs) >= 2:      # 写真が2枚以上あれば、左右に並べて A・B から選ばせる
+        make_choice_band(fe, imgs[0], imgs[1], bubble_bottom + END_GAP, card_top - END_GAP)
+    else:
+        frame_fit_band(imgs[0], fe, bubble_bottom + END_GAP, card_top - END_GAP)
     # 最後：ゆっくり寄っていき、最初のカットの始まりと同じ倍率で終わる＝自然にループ
     segs.append((fe, te, END_SEC, f"1.0+{LOOP_ZOOM}*t/{END_SEC}", "pop"))
 
