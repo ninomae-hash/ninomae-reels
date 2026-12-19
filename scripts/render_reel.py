@@ -47,6 +47,7 @@ BPM = 120
 BEAT = 60 / BPM                     # 0.5秒
 HOOK_SEC = 2.5                      # つかみ（最初の CLOSE_SEC 秒は大写し・文字なし）
 CLOSE_SEC = 1.0                     # 最初の大写し（花の一部を寄せて「何だろう？」で止める）
+CLOSE_ZOOM = 1.7                    # 大写しの倍率（商品の中心に寄せる）
 HOOK_TEXT_SEC = HOOK_SEC - CLOSE_SEC
 MID_SEC = 2.0                       # 途中のカット（4つ）
 END_SEC = 3.5                       # 最後（商品名・価格・問いかけ）
@@ -636,7 +637,14 @@ def render(payload, workdir):
     segs = []   # (背景, 文字, 長さ, ズームの式, 文字の出し方)
     # 最初の1秒：商品写真の一部を大きく寄せて映す（文字なし・ゆっくり寄る）
     fc, tb = os.path.join(workdir, "f_hook_close.jpg"), os.path.join(workdir, "t_blank.png")
-    frame_cover(imgs[0], fc, 0.5, 0.45, 2.2)
+    fx, fy = 0.5, 0.5                                  # 商品の中心（Geminiが写真から判定した割合）。無ければ真ん中
+    focus = payload.get("focus") or {}
+    try:
+        fx, fy = float(focus["x"]), float(focus["y"])
+        fx, fy = min(max(fx, 0.15), 0.85), min(max(fy, 0.15), 0.85)
+    except (KeyError, TypeError, ValueError):
+        fx, fy = 0.5, 0.5
+    frame_cover(imgs[0], fc, fx, fy, CLOSE_ZOOM)
     Image.new("RGBA", (W, H), (0, 0, 0, 0)).save(tb)
     segs.append((fc, tb, CLOSE_SEC, f"1.0+0.03*t/{CLOSE_SEC}", "now"))
     # つかみ：寄った状態から、グッと引いて全体を見せ、文字を出して止まる
